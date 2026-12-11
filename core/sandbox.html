@@ -1,0 +1,1702 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Google One 历史 8 大结算漏洞复刻 & 后台代码运行态沙盒</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #131822;
+    --panel-hover: #1a2232;
+    --border: #242f44;
+    --text: #eef2f9;
+    --muted: #94a3b8;
+    --accent: #60a5fa;
+    --font-ui: "Google Sans", "Segoe UI Variable Display", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+    --font-mono: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-ui);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    font-variant-numeric: tabular-nums;
+  }
+  .header {
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    padding: 11px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .header-left { display: flex; align-items: center; gap: 10px; }
+  .pill-tag {
+    background: rgba(96, 165, 250, 0.15);
+    color: #93c5fd;
+    border: 1px solid rgba(96, 165, 250, 0.35);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+  }
+  .header h1 { font-size: 15.5px; font-weight: 600; }
+  .theme-toggle {
+    display: inline-flex;
+    background: #080b10;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px;
+    gap: 4px;
+  }
+  .theme-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: var(--font-ui);
+  }
+  .theme-btn.active { background: #243047; color: #fff; }
+
+  /* 三栏工作台：左 8 大漏洞目录 | 中 1:1 模拟器收银台画面 | 右 遥控器 + 推测后台代码运行态解剖台 */
+  .layout {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 268px minmax(410px, 0.96fr) minmax(440px, 1.18fr);
+    gap: 14px;
+    padding: 14px 18px 20px;
+    max-width: 1680px;
+    width: 100%;
+    margin: 0 auto;
+  }
+  @media (max-width: 1240px) {
+    .layout { grid-template-columns: 1fr; }
+  }
+
+  /* 左栏：8 大漏洞剧目单 */
+  .playlist {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: calc(100vh - 82px);
+    overflow-y: auto;
+  }
+  .playlist-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 2px 6px 6px;
+    border-bottom: 1px solid var(--border);
+  }
+  .bug-item {
+    border: 1px solid transparent;
+    background: rgba(255, 255, 255, 0.02);
+    border-radius: 9px;
+    padding: 9px 11px;
+    text-align: left;
+    color: var(--text);
+    cursor: pointer;
+    transition: all 0.14s ease;
+    font-family: var(--font-ui);
+  }
+  .bug-item:hover { background: var(--panel-hover); border-color: #334155; }
+  .bug-item.active {
+    background: #1a2740;
+    border-color: var(--accent);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .bug-badge-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 3px;
+    font-size: 10.5px;
+  }
+  .bug-num { color: #93c5fd; font-weight: 700; font-family: var(--font-mono); }
+  .bug-status { padding: 1px 7px; border-radius: 99px; font-size: 10px; font-weight: 600; }
+  .st-patched { background: rgba(239, 68, 68, 0.16); color: #fca5a5; }
+  .st-alive { background: rgba(16, 185, 129, 0.18); color: #6ee7b7; }
+  .st-risky { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+  .bug-name { font-size: 13px; font-weight: 600; line-height: 1.34; margin-bottom: 2px; }
+  .bug-origin { font-size: 10.5px; color: var(--muted); }
+
+  /* 中栏：1:1 模拟器屏幕 */
+  .screen-stage {
+    background: #131314;
+    border: 1px solid #2e3646;
+    border-radius: 16px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    min-height: 690px;
+    box-shadow: 0 24px 56px rgba(0, 0, 0, 0.62);
+  }
+  .emu-bar {
+    height: 28px;
+    background: #0a0a0b;
+    color: #cbd5e1;
+    font-size: 11px;
+    font-family: var(--font-mono);
+    padding: 0 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .g1-backdrop {
+    flex: 1;
+    display: grid;
+    grid-template-columns: 138px 1fr;
+    background: #131314;
+    color: #e3e3e3;
+    position: relative;
+  }
+  @media (max-width: 600px) {
+    .g1-backdrop { grid-template-columns: 1fr; }
+    .g1-leftnav { display: none !important; }
+  }
+  .g1-leftnav {
+    border-right: 1px solid #262729;
+    padding: 14px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .g1-logo-txt { font-size: 16px; font-weight: 600; padding: 4px 10px 12px; }
+  .g1-logo-txt span { font-weight: 400; color: #9aa0a6; }
+  .g1-nav-pill { padding: 7px 11px; border-radius: 99px; font-size: 12px; color: #c4c7c5; }
+  .g1-nav-pill.on { background: #004a77; color: #c2e7ff; font-weight: 600; }
+  .g1-canvas { padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .g1-bg-card {
+    background: #1e1f20;
+    border: 1px solid #303134;
+    border-radius: 14px;
+    padding: 14px 16px;
+  }
+  .g1-bg-card.ultra-glow {
+    border-color: #7cacf8;
+    background: linear-gradient(140deg, #1b2234 0%, #191a1e 100%);
+  }
+
+  .scrim-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.6);
+    display: flex;
+    overflow-y: auto;
+    padding: 18px 14px;
+    z-index: 15;
+  }
+  .scrim-overlay.hidden { display: none; }
+
+  .play-modal {
+    width: 100%;
+    max-width: 394px;
+    margin: auto;
+    flex-shrink: 0;
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+  }
+  .play-modal.dark {
+    --pm-bg: #1e1f22;
+    --pm-text: #e8eaed;
+    --pm-sub: #9aa0a6;
+    --pm-line: #323438;
+    --pm-blue: #a8c7fa;
+    --pm-btn-bg: #a8c7fa;
+    --pm-btn-fg: #062e6f;
+    --pm-icon-border: transparent;
+    background: var(--pm-bg);
+    color: var(--pm-text);
+    border: 1px solid #35373b;
+  }
+  .play-modal.light {
+    --pm-bg: #ffffff;
+    --pm-text: #202124;
+    --pm-sub: #5f6368;
+    --pm-line: #e0e3e7;
+    --pm-blue: #0b57d0;
+    --pm-btn-bg: #0b57d0;
+    --pm-btn-fg: #ffffff;
+    --pm-icon-border: #e0e3e7;
+    background: var(--pm-bg);
+    color: var(--pm-text);
+    border: 1px solid #dadce0;
+  }
+  .pm-top {
+    padding: 12px 16px 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--pm-sub);
+    border-bottom: 1px solid var(--pm-line);
+  }
+  .pm-prod {
+    padding: 12px 16px;
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    border-bottom: 1px solid var(--pm-line);
+  }
+  .pm-g1-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 8px;
+    background: #fff;
+    border: 1px solid var(--pm-icon-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    font-size: 23px;
+    font-weight: 800;
+  }
+  .pm-g1-icon span {
+    background: linear-gradient(180deg, #4285f4 0%, #34a853 45%, #fbbc04 72%, #ea4335 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .pm-title { font-size: 15px; font-weight: 600; line-height: 1.3; color: var(--pm-text); }
+  .pm-vendor { font-size: 11.5px; color: var(--pm-sub); margin-top: 2px; }
+  .pm-cart-bullets { margin-top: 6px; font-size: 11.5px; color: var(--pm-sub); line-height: 1.46; list-style: none; }
+  .pm-sec-head { padding: 11px 16px 6px; font-size: 13px; font-weight: 600; color: var(--pm-text); }
+  .pm-tl { padding: 2px 16px 10px; }
+  .pm-node {
+    display: grid;
+    grid-template-columns: 18px 1fr auto;
+    column-gap: 9px;
+    position: relative;
+    padding-bottom: 12px;
+  }
+  .pm-node:last-child { padding-bottom: 3px; }
+  .pm-node:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    left: 5.5px;
+    top: 14px;
+    bottom: -2px;
+    width: 2px;
+    background: var(--pm-blue);
+  }
+  .pm-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    margin-top: 4px;
+    margin-left: 1.5px;
+    border: 2px solid var(--pm-blue);
+    background: var(--pm-bg);
+    z-index: 1;
+  }
+  .pm-dot.filled { background: var(--pm-blue); }
+  .pm-n-date { font-size: 12.5px; font-weight: 500; color: var(--pm-text); }
+  .pm-n-sub { font-size: 11px; color: var(--pm-sub); margin-top: 3px; line-height: 1.45; }
+  .pm-n-sub-row { display: flex; justify-content: space-between; gap: 8px; }
+  .pm-n-price { text-align: right; font-size: 13px; font-weight: 600; color: var(--pm-text); }
+  .pm-n-tax { display: block; font-size: 10px; font-weight: 400; color: var(--pm-sub); }
+  .pm-split-box { padding: 4px 16px 11px; border-bottom: 1px solid var(--pm-line); }
+  .pm-split-main { display: flex; justify-content: space-between; font-size: 13px; font-weight: 500; margin-bottom: 7px; }
+  .pm-split-item { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--pm-sub); padding: 2px 0; }
+  .pm-strip-box { padding: 12px 16px 10px; }
+  .pm-strip-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+  .pm-strip-bullets { list-style: none; font-size: 11.5px; color: var(--pm-sub); line-height: 1.58; }
+  .pm-strip-highlight { color: var(--pm-blue); font-weight: 600; }
+  .pm-card-row {
+    margin: 0 16px;
+    padding: 9px 0;
+    border-top: 1px solid var(--pm-line);
+    border-bottom: 1px solid var(--pm-line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12.5px;
+  }
+  .pm-visa {
+    display: inline-block;
+    background: #1a1f71;
+    color: #fff;
+    font-weight: 800;
+    font-size: 9px;
+    padding: 2px 5px;
+    border-radius: 3px;
+    margin-right: 8px;
+  }
+  .play-modal.dark .pm-visa { background: #fff; color: #1a1f71; }
+  .pm-foot { padding: 8px 16px 9px; font-size: 10.5px; color: var(--pm-sub); line-height: 1.4; }
+  .pm-cta-box { padding: 2px 16px 14px; }
+  .pm-btn {
+    width: 100%;
+    border: none;
+    border-radius: 999px;
+    background: var(--pm-btn-bg);
+    color: var(--pm-btn-fg);
+    font-family: var(--font-ui);
+    font-size: 13.5px;
+    font-weight: 600;
+    padding: 10px 14px;
+    cursor: pointer;
+  }
+  .pm-btn:hover { filter: brightness(1.07); }
+  .pm-err-body { padding: 20px 18px 16px; }
+  .pm-err-h { font-size: 17px; font-weight: 600; margin-bottom: 10px; color: var(--pm-text); }
+  .pm-err-p { font-size: 13px; color: var(--pm-sub); line-height: 1.55; margin-bottom: 16px; }
+  .pm-err-link { text-decoration: underline; color: var(--pm-text); font-weight: 500; }
+
+  .aftermath-view { display: flex; flex-direction: column; gap: 10px; }
+  .mail-banner {
+    background: #2c1d21;
+    border: 1px solid #ef4444;
+    border-radius: 11px;
+    padding: 10px 13px;
+    font-size: 12px;
+    line-height: 1.48;
+  }
+  .mail-banner.ok-mail { background: #132a22; border-color: #10b981; }
+  .dual-state-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+  .ds-card {
+    background: #1c1e24;
+    border: 1px solid #323846;
+    border-radius: 11px;
+    padding: 11px 12px;
+    font-size: 12px;
+    line-height: 1.52;
+  }
+  .ds-card h4 { font-size: 11.5px; color: #93c5fd; margin-bottom: 5px; }
+
+  /* 右栏：傻瓜遥控器 + 大白话结论 + 【核心新增】推测后台代码运行状态解剖台 */
+  .narrator { display: flex; flex-direction: column; gap: 11px; }
+  .ctrl-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 12px 14px;
+  }
+  .frame-progress {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .step-dots { display: flex; gap: 6px; }
+  .s-dot { width: 22px; height: 6px; border-radius: 99px; background: #273248; cursor: pointer; }
+  .s-dot.on { background: var(--accent); }
+  .big-nav-row { display: grid; grid-template-columns: 1fr 1.6fr 1fr; gap: 8px; }
+  .nav-btn {
+    border: 1px solid #334155;
+    background: #1c2536;
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 9px 10px;
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  .nav-btn:hover:not(:disabled) { border-color: var(--accent); background: #233049; }
+  .nav-btn:disabled { opacity: 0.4; cursor: default; }
+  .nav-btn.primary { background: #2563eb; border-color: #3b82f6; color: #fff; }
+
+  .story-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 13px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+  }
+  .frame-headline { font-size: 14.5px; font-weight: 700; color: #fff; line-height: 1.36; }
+  .summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  @media (max-width: 720px) { .summary-grid { grid-template-columns: 1fr; } }
+  .explain-block {
+    background: #0d121b;
+    border-left: 3px solid var(--accent);
+    border-radius: 0 8px 8px 0;
+    padding: 8px 10px;
+  }
+  .explain-block.cause { border-left-color: #f59e0b; }
+  .eb-label { font-size: 11px; font-weight: 700; color: #93c5fd; margin-bottom: 3px; }
+  .explain-block.cause .eb-label { color: #fcd34d; }
+  .eb-text { font-size: 12px; color: #dbe4f0; line-height: 1.5; }
+
+  /* 【核心新增】推测 Google 后台代码运行状态与内存变量追踪面板 */
+  .backend-panel {
+    background: #0e131d;
+    border: 1px solid #26344d;
+    border-radius: 13px;
+    padding: 13px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    flex: 1;
+  }
+  .bp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .bp-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #93c5fd;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .bp-tag {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #94a3b8;
+    background: #172033;
+    border: 1px solid #2b3b59;
+    padding: 2px 7px;
+    border-radius: 4px;
+  }
+  /* 三层微服务运行状态灯 */
+  .svc-pipeline {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 7px;
+  }
+  @media (max-width: 720px) { .svc-pipeline { grid-template-columns: 1fr; } }
+  .svc-node {
+    background: #131a28;
+    border: 1px solid #243047;
+    border-radius: 9px;
+    padding: 8px 9px;
+    font-size: 11px;
+  }
+  .svc-node.st-ok { border-color: rgba(16, 185, 129, 0.48); background: rgba(16, 185, 129, 0.06); }
+  .svc-node.st-race { border-color: rgba(245, 158, 11, 0.52); background: rgba(245, 158, 11, 0.07); }
+  .svc-node.st-err { border-color: rgba(239, 68, 68, 0.52); background: rgba(239, 68, 68, 0.07); }
+  .svc-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 5px;
+    font-weight: 700;
+    font-size: 11px;
+  }
+  .svc-dot {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .st-ok .svc-dot { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
+  .st-race .svc-dot { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
+  .st-err .svc-dot { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
+  .svc-vars {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #cbd5e1;
+    line-height: 1.46;
+    word-break: break-word;
+  }
+  /* 推测后台伪代码执行框 */
+  .code-box {
+    background: #080b11;
+    border: 1px solid #1e293b;
+    border-radius: 9px;
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 11.2px;
+    color: #cbd5e1;
+    line-height: 1.54;
+    white-space: pre-wrap;
+    overflow-x: auto;
+  }
+  .verdict-strip {
+    background: rgba(96, 165, 250, 0.09);
+    border: 1px solid rgba(96, 165, 250, 0.3);
+    border-radius: 8px;
+    padding: 8px 11px;
+    font-size: 12px;
+    color: #e2e8f0;
+    line-height: 1.5;
+  }
+  .verdict-strip strong { color: #93c5fd; }
+</style>
+</head>
+<body>
+
+<div style="background:rgba(37,99,235,0.14);border-bottom:1px solid rgba(59,130,246,0.35);color:#bfdbfe;padding:7px 20px;font-size:12.5px;font-weight:700;text-align:center;letter-spacing:0.02em;">
+  🎓 Google 科研院 · 历史结算机制离线研究沙盒 (Lite 免验证公开版) ｜ 仅限技术原理复盘与教学演示
+</div>
+<header class="header">
+  <div class="header-left">
+    <span class="pill-tag">纯本地离线沙盒 · 8 大漏洞全集</span>
+    <h1>Google One / Play 结算历史漏洞复刻 &amp; 推测后台代码运行态解剖台</h1>
+  </div>
+  <div style="display:flex;align-items:center;gap:8px;">
+    <span style="font-size:12px;color:var(--muted);">收银台外观：</span>
+    <div class="theme-toggle">
+      <button id="btnThemeDark" class="theme-btn active" onclick="setSheetTheme('dark')">🌙 深色弹窗 (模拟器原色)</button>
+      <button id="btnThemeLight" class="theme-btn" onclick="setSheetTheme('light')">☀️ 浅色白底 (手机截图原色)</button>
+    </div>
+    <button class="theme-btn" style="background:linear-gradient(135deg,#2563eb,#4f46e5);color:#fff;border-color:#60a5fa;font-weight:700;" onclick="openUpgradeModal()">💬 杂七杂八交流地</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- 1. 左栏：8 大历史漏洞剧目 -->
+  <aside class="playlist">
+    <div class="playlist-title">📂 点击选择要解剖的历史漏洞 (共 8 个)</div>
+    <div id="playlistBox" style="display:flex;flex-direction:column;gap:6px;"></div>
+  </aside>
+
+  <!-- 2. 中栏：1:1 真实模拟器 + Google Play 收银台画面 -->
+  <section class="screen-stage">
+    <div class="emu-bar">
+      <span>09:48 · MuMu模拟器12</span>
+      <span>Google Play 54.4.11-31 · WIFI</span>
+    </div>
+
+    <div class="g1-backdrop">
+      <div class="g1-leftnav">
+        <div class="g1-logo-txt">Google <span>One</span></div>
+        <div class="g1-nav-pill on">🏠 首页</div>
+        <div class="g1-nav-pill">☁️ 存储空间</div>
+        <div class="g1-nav-pill">⭐ 福利</div>
+        <div class="g1-nav-pill">① 会员方案</div>
+        <div class="g1-nav-pill">⚙️ 设置</div>
+      </div>
+
+      <div class="g1-canvas">
+        <div id="g1BgCard" class="g1-bg-card">
+          <div style="font-size:11px;color:#9aa0a6;margin-bottom:3px;">当前 Google One 客户端展示状态</div>
+          <div style="font-size:18px;font-weight:600;margin-bottom:3px;" id="g1BgPlan">免费基础版 (15 GB)</div>
+          <div style="font-size:12px;color:#9aa0a6;" id="g1BgDesc">Play 订阅列表为空</div>
+        </div>
+        <div id="aftermathContainer" class="aftermath-view"></div>
+      </div>
+
+      <div id="scrimOverlay" class="scrim-overlay">
+        <div id="playModal" class="play-modal dark"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. 右栏：遥控器 + 前台现象 + 【推测后台代码运行状态与成因解剖台】 -->
+  <section class="narrator">
+    <div class="ctrl-card">
+      <div class="frame-progress">
+        <span id="stepCounterTxt">BUG 01 · 第 1 / 4 步</span>
+        <div id="stepDotsBox" class="step-dots"></div>
+      </div>
+      <div class="big-nav-row">
+        <button id="btnPrev" class="nav-btn" onclick="prevFrame()">◀ 上一步</button>
+        <button id="btnNext" class="nav-btn primary" onclick="nextFrame()">▶ 下一步</button>
+        <button id="btnAuto" class="nav-btn" onclick="toggleAutoPlay()">🎬 自动连播</button>
+      </div>
+    </div>
+
+    <div class="story-card">
+      <div id="frameHeadline" class="frame-headline">—</div>
+      <div class="summary-grid">
+        <div class="explain-block">
+          <div class="eb-label">👆 前台操作与收银台表现</div>
+          <div id="txtAction" class="eb-text">—</div>
+        </div>
+        <div class="explain-block cause">
+          <div class="eb-label">🎯 产生该结果的一句话本质原因</div>
+          <div id="txtWhyAndNow" class="eb-text">—</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 核心新增：推测后台三层微服务运行态 + 内存变量 + 伪代码路径 -->
+    <div class="backend-panel">
+      <div class="bp-head">
+        <div class="bp-title">🧠 推测 Google 后台代码运行状态 &amp; 结果成因追踪</div>
+        <span class="bp-tag">INFERRED SERVER STATE MACHINE</span>
+      </div>
+
+      <div class="svc-pipeline">
+        <div id="svcPlayBox" class="svc-node st-ok">
+          <div class="svc-top"><span>① Play 结算层</span><span id="svcPlayBadge" class="svc-dot">OK</span></div>
+          <div id="svcPlayVars" class="svc-vars">—</div>
+        </div>
+        <div id="svcG1Box" class="svc-node st-ok">
+          <div class="svc-top"><span>② G1 权益账本</span><span id="svcG1Badge" class="svc-dot">SYNC</span></div>
+          <div id="svcG1Vars" class="svc-vars">—</div>
+        </div>
+        <div id="svcAuditBox" class="svc-node st-ok">
+          <div class="svc-top"><span>③ 异步风控复核</span><span id="svcAuditBadge" class="svc-dot">IDLE</span></div>
+          <div id="svcAuditVars" class="svc-vars">—</div>
+        </div>
+      </div>
+
+      <pre id="backendCodeBox" class="code-box">// 后台执行伪代码追踪</pre>
+
+      <div id="backendVerdictBox" class="verdict-strip"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const BUG_SHOWCASE = [
+  {
+    id: "bug_3step",
+    num: "BUG 01",
+    status: "已封堵",
+    statusCls: "st-patched",
+    name: "经典三步法：花 $0.89 (≈1美元) 偷换整月 Ultra 30TB",
+    origin: "Google One 30GB Script Analysis",
+    frames: [
+      {
+        headline: "第 1 步：花 $0.89 建「30GB + Gmail 免费插件」双项锚点单",
+        g1Bg: { plan: "免费基础版 (15 GB)", desc: "准备建立共享 30 天续费锚点的双子项订单", ultra: false },
+        sheet: {
+          mode: "split",
+          title: "30 GB + Gmail Professional Add On",
+          startRow: ["开始日期：今天", "US$0.89/month"],
+          items: [
+            ["30 GB", "US$0.89"],
+            ["Gmail Professional Add On - 免费试用 3 个月", "US$0.00"]
+          ],
+          cta: "订阅"
+        },
+        action: "同时把美区最低月付档 g1.30gb ($0.89) 和免费 Gmail 插件塞进同一购物车付款，拿到含 2 个子项的共享 purchaseToken。",
+        whyNow: "Play 允许『1 主套餐 + 1 附加包』合单，且整张订单共用主套餐 30 天后的 nextBillingAnchor（账单锚点日），为第 2 步锁周期搭好跳板。",
+        backend: {
+          play: { st: "st-ok", badge: "COMMIT", vars: "order = ORD_01\nitems = [30gb, ws_addon]\nanchorTs = T0 + 30d\npaidToday = $0.89" },
+          g1: { st: "st-ok", badge: "LITE_30G", vars: "items[0] = g1.30gb\nactiveTier = LITE_30GB\npaymentState = 1 (PAID)" },
+          audit: { st: "st-ok", badge: "PASS", vars: "ws_addon = play-eft\nrevokeQueue = empty" },
+          code: `// [Play Acquire Server] 新建多行组合订阅
+Order ord = createMultiLineOrder(uid, [g1_30gb, ws_addon]);
+ord.anchorBillingDate = now() + 30_DAYS; // 两个子项强制绑定同一账单日
+chargeCard(uid, 0.89);                   // 仅扣 30GB 首月 $0.89
+G1EntitlementService.onPurchase(ord);    // G1 读取 items[0] -> 激活 30GB`,
+          verdict: "<strong>后台状态成因：</strong>双商品绑定在同一个 <code>purchaseToken</code> 下，使得第 2 步局部替换插件时，订单的当期结束日被 <code>30GB</code> 死死钉在 30 天后。"
+        }
+      },
+      {
+        headline: "第 2 步（核心偷换）：30GB 锁周期 + mode=3 ($0) 把插件换成 Ultra（注意此时 G1 仍显示 30GB！）",
+        g1Bg: { plan: "Lite (30 GB) [⚠️ Ultra 已在账单内但被 30GB 压住未激活！]", desc: "账单已含 [30gb, ai.pro]，但 G1 按首位子项判定仍显示 30GB", ultra: false },
+        sheet: {
+          mode: "timeline",
+          title: "30 GB + Google AI Ultra (30 TB)",
+          nodes: [
+            { filled: true, date: "今天", price: "US$0.00", tax: "税费另计", subs: [["Google AI Ultra (30 TB) - 免差价立即入单", "US$0.00"]] },
+            { filled: false, date: "开始日期：30天后", price: "US$200.88/month", tax: "税费另计", subs: [["30 GB", "US$0.89"], ["Google AI Ultra (30 TB)", "US$199.99"]] }
+          ],
+          cta: "订阅"
+        },
+        action: "对 30GB 传 KEEP_EXISTING(6) 原样不动，对插件传 WITHOUT_PRORATION(mode=3) 原地替换成 $199.99 的 Ultra 30TB，收银台今日应付 US$0.00！",
+        whyNow: "当年服务端未拦截『插件 -> Ultra』的 mode=3 免差价替换；但因为 30GB 仍排在订单数组第 0 位，若不做第 3 步，Google One 首页依然判定你是 30GB！",
+        backend: {
+          play: { st: "st-ok", badge: "$0_SWAP", vars: "oldToken = T1 -> T2\n30gb: mode=6 (KEEP)\nai.pro: mode=3 ($0)\ndueToday = $0.00" },
+          g1: { st: "st-race", badge: "MASKED!", vars: "order.items = [30gb, ai.pro]\nbaseSlot = items[0] (30gb!)\nactiveTier = LITE_30GB (被遮蔽)" },
+          audit: { st: "st-ok", badge: "LEGACY_OK", vars: "2025 Whitelist:\naddon -> ultra(mode=3) = ALLOW" },
+          code: `// [Play Acquire · 2025 旧规则] 逐项局部替换
+assert whitelist_2025.allows("g1.workspace_addon", "g1.ai.pro", MODE_3_WITHOUT_PRORATION);
+newOrder.anchorDate = oldOrder.anchorDate; // KEEP_EXISTING(6) 继承剩余 30 天周期
+newOrder.dueTodayMicros = 0;               // MODE_3 语义：当期不补差价，下月再扣 $200.88
+
+// [G1 权益层隐藏坑点] 为什么必须做第 3 步？
+// G1 按数组首个基础存储项渲染等级：items = ["g1.30gb", "g1.ai.pro"]
+user.displayTier = resolveTier(newOrder.items[0]); // 读到 g1.30gb -> 首页仍显示 30GB！`,
+          verdict: "<strong>关键代码真相：</strong>第 3 步绝不是为了省下个月那 $0.89，而是因为后台 <code>items[0]</code> 还是 <code>g1.30gb</code>，不踢掉它 Ultra 30TB 权益根本不会在 Google One 激活！"
+        }
+      },
+      {
+        headline: "第 3 步（真机还原）：单传 Ultra(KEEP=6) 且不传 offerToken，移除 30GB 瞬间激活 30TB！",
+        g1Bg: { plan: "Google AI Ultra (30 TB) [🎉 完整 30TB + Gemini 顶配已激活]", desc: "30GB 已被剥离 · 全程总花费仅第 1 步的 US$0.89 (≈1美元)", ultra: true },
+        sheet: {
+          mode: "strip",
+          title: "Google AI Ultra (30 TB)",
+          dateLeft: "开始日期：2027年1月11日",
+          priceRight: "US$199.99/month",
+          taxRight: "含税 (US$0.00)",
+          removedText: "• 您即将从您的订阅中移除 1 项内容",
+          nextChargeDate: "2027年1月11日",
+          cta: "订阅"
+        },
+        action: "购物车只放 g1.ai.pro 一项，设 KEEP_EXISTING(6) 并故意省略 offerToken（传了会报『您已经拥有此内容』），不放 g1.30gb。",
+        whyNow: "Play 识别为『保持已有 Ultra 周期不变并从组合单删除未出现的 30GB』，今日 $0 完成剥离，items[0] 变为 g1.ai.pro，整月 Ultra 正式生效！",
+        backend: {
+          play: { st: "st-ok", badge: "STRIP_OK", vars: "oldToken = T2 -> T3\nitems = [ai.pro]\nlibrary.productIds = null\ndoc_id = subs:...:g1.ai.pro" },
+          g1: { st: "st-ok", badge: "ULTRA_ON", vars: "items[0] = g1.ai.pro\nactiveTier = ULTRA_30TB\nquota = 30 TB (4c解锁)" },
+          audit: { st: "st-ok", badge: "CLEAN", vars: "totalCost = $0.89\nvalidDays = 30d" },
+          code: `// [Play Acquire] 组合单子项裁剪 (Billing 9.1.0 Item Replacement)
+if (param.mode == KEEP_EXISTING_6 && param.offerToken != null) {
+    throw BillingError(CODE_7_ITEM_ALREADY_OWNED); // 旧脚本卡死在这里！
+}
+removed = oldOrder.items - req.items; // 算出被移除子项: ["g1.30gb"]
+renderSheetBullet("您即将从您的订阅中移除 " + removed.size() + " 项内容");
+// 成单后 library.db 单商品记录 productIds 字段变 null，仅保留外层 doc_id
+G1EntitlementService.onUpdate([g1_ai_pro]); // items[0] 变为 Ultra -> 30TB 瞬间激活！`,
+          verdict: "<strong>结果成因闭环：</strong>全程仅花第 1 步的 <strong>US$0.89（不到 1 美元）</strong>，靠『合单锁锚点 -> mode=3 免差价换入 -> 无 Token KEEP=6 剥离底座』三步状态转换白拿整月 Ultra。"
+        }
+      },
+      {
+        headline: "第 4 步（2026 封堵补丁）：服务端焊死 mode=3/1 升 Ultra 白名单",
+        g1Bg: { plan: "Lite (30 GB) + Gmail 插件", desc: "卡死在第 2 步之前，无法换入 Ultra", ultra: false },
+        sheet: { mode: "error", errTitle: "错误", errBody: "我们无法更改您的订阅方案。", errLink: "管理订阅" },
+        action: "现在做完第 1 步后再发第 2 步请求，收银台直接弹白/黑底错误卡『我们无法更改您的订阅方案』。",
+        whyNow: "Google 在服务端 Acquire 入口加了目标等级白名单：凡目标为 Ultra，一律拒绝 mode=1/2/3，只准走今天先交全款的 mode=5 或下月生效的 DEFERRED。",
+        backend: {
+          play: { st: "st-err", badge: "DENIED_4", vars: "target = g1.ai.pro (ULTRA)\nreqMode = 3 (NO_PRORATE)\nwhitelist = [5, 6] ONLY" },
+          g1: { st: "st-ok", badge: "UNCHANGED", vars: "activeTier = LITE_30GB\nno webhook received" },
+          audit: { st: "st-err", badge: "BLOCKED", vars: "Acquire Policy Gate\nHTTP 200 / BillingCode=4" },
+          code: `// [2026 Play Acquire Server Patch] 服务端替换模式白名单补丁
+if (targetSku.tier == TIER_ULTRA) {
+    AllowedModes allowed = { CHARGE_FULL_PRICE_5, DEFERRED_6 };
+    if (!allowed.contains(req.replacementMode)) {
+        return AcquireError("我们无法更改您的订阅方案。管理订阅"); // 直接焊死！
+    }
+}`,
+          verdict: "<strong>封堵原因：</strong>服务端直接关掉了 <code>WITHOUT_PRORATION (3)</code> 通往 Ultra 的大门，三步法的第 2 步在云端预检阶段即被一票否决。"
+        }
+      }
+    ]
+  },
+  {
+    id: "bug_1day_card",
+    num: "BUG 02",
+    status: "1~4美元短卡",
+    statusCls: "st-risky",
+    name: "临期锚点「按小时拆零卖」Ultra 1 日卡 (~$1~$4.45)",
+    origin: "一体化工具箱实测 (For 1 day 截图)",
+    frames: [
+      {
+        headline: "第 1 帧（真机 $4.45 / ~$1 截图原理）：利用距每月锚点日仅剩几小时~1天，按小时拆零买正价 Ultra！",
+        g1Bg: { plan: "在期免费 Google AI Pro (距本月锚点日仅剩 7~24 小时)", desc: "哪怕免费期还剩 11 个月，只要『每月几号』对上明天就能切出 1 日卡！", ultra: false },
+        sheet: {
+          mode: "timeline",
+          title: "Google AI Pro (5 TB) + 另外 7 件",
+          nodes: [
+            {
+              filled: true,
+              date: "今天",
+              price: "US$4.45",
+              tax: "剩7.5小时则仅需 ~US$1.00",
+              subs: [
+                ["Google AI Pro (5 TB) - 免费试用 3 个月", "US$0.00"],
+                ["30 GB / 200 GB / Plus - 免费试用", "US$0.00"],
+                ["Google AI Ultra (20 TB) - 为期 1 天 (For 1 day)", "US$4.45"]
+              ]
+            },
+            {
+              filled: false,
+              date: "明天 (每月账单锚点日)",
+              price: "US$99.99/month",
+              tax: "税费另计",
+              subs: [["Google AI Ultra (20 TB)", "US$99.99"]]
+            }
+          ],
+          cta: "订阅"
+        },
+        action: "找一个当初在『每月明天这个日子』开过免费订阅的号（例如某月12号开的免费 Pro，今天11号去操作），用 KEEP_EXISTING(6) 保留旧单并同单加挂正价 Ultra（可顺带塞 +7 件免费试用）。",
+        whyNow: "Google 官方并没有『日卡 SKU』！是因为组合单强制所有月付子项对齐原单的每月锚点时刻，Play 按精确到分钟的剩余小时比例拆零收首期款！",
+        backend: {
+          play: { st: "st-ok", badge: "PRORATE_HR", vars: "anchorDayOfMonth = tomorrow\nhoursToAnchor = 33h (或7.5h)\ndue = $99.99*(hrs/744h)\n=> $4.45 (7.5h仅~$1.00!)" },
+          g1: { st: "st-ok", badge: "PAID_ULTRA", vars: "paymentState = 1 (实付!)\nactiveTier = ULTRA_20TB\ncolabUnits = +1000" },
+          audit: { st: "st-race", badge: "OPTIONAL", vars: "单挂Ultra = 稳态日卡\n混+7件partner券 = 退单留孤儿" },
+          code: `// [Play Billing Alignment Engine] 组合单新增付费子项对齐原锚点时刻
+long msUntilNextMonthlyAnchor = oldOrder.nextMonthlyAnchorTimestamp - nowMs();
+// 注意：底层精确到毫秒计算，界面文案四舍五入显示 "为期 1 天 / For 1 day"
+double fraction = (double) msUntilNextMonthlyAnchor / (31.0 * 86400_000L);
+long dueTodayMicros = Math.round(99_990_000L * fraction);
+// -> 剩 33 小时 = US$4.45；若卡在锚点前 7.5 小时拉起 = 仅需 US$1.01 (1美元买正价Ultra！)`,
+          verdict: "<strong>为什么 1 美元就能买到真 Ultra：</strong>它不是折扣券，而是利用 <code>KEEP_EXISTING(6)</code> 强行把月付 $99.99 切成了『距离锚点最后几小时的微切片』，且账单属于 100% 正式实付 (<code>paymentState=1</code>)！"
+        }
+      }
+    ]
+  },
+  {
+    id: "bug_megacart",
+    num: "BUG 03",
+    status: "高风险奇观",
+    statusCls: "st-risky",
+    name: "<=12 项同车撤单退款却白留「孤儿权益」(+7 more)",
+    origin: "Google One 30GB Script Analysis (二)",
+    frames: [
+      {
+        headline: "第 1 帧：8~12 项同车合并提交（严控 <=12 项防事务超时卡死 PENDING）",
+        g1Bg: { plan: "免费基础版 (15 GB)", desc: "准备一次性并发写入多条长短周期试用子项", ultra: false },
+        sheet: {
+          mode: "megacart",
+          title: "Google AI Plus (2 TB) +7 more",
+          bullets: ["• Google AI Plus (2 TB)", "• 100 GB (92d free)", "• 200 GB (92d free)", "• Google AI Pro (5 TB · 18m partner-eft)", "• Google AI Pro (5 TB · 4m/3m/2m)", "• Google AI Ultra (20 TB)"],
+          todayPrice: "US$8.89",
+          trialRows: [["100 GB – 92-day free trial", "US$0.00"], ["200 GB – 92-day free trial", "US$0.00"], ["Google AI Pro (5 TB) – 18m trial", "US$0.00"]],
+          moreLabel: "+5 more ▾",
+          nextDate: "下个锚点日",
+          nextPrice: "US$99.99/month",
+          cta: "订阅"
+        },
+        action: "同一辆购物车塞入 8~12 个不同梯度的试用与压轴项（包含 18m/12m 长档 + 3m/2m/1m 短档垫后）一并点订阅。",
+        whyNow: "若塞 >=20 项会超出 Play 结算网关单事务 RPC 超时阈值直接卡死 PENDING；<=12 项能顺利成单并瞬间把 12 条成交通知推给 Google One。",
+        backend: {
+          play: { st: "st-ok", badge: "8_ITEMS_OK", vars: "cartSize = 8 (<=12 safe)\norder = ORD_MEGA\npaidToday = $8.89" },
+          g1: { st: "st-race", badge: "PTR_SHIFT", vars: "maxExpiry = +18 months\nlastSkuPtr = 200gb_1m (末尾覆盖!)" },
+          audit: { st: "st-race", badge: "QUEUED", vars: "T+90s GetOffers check\n18m_eft lacks hardware tag" },
+          code: `// [G1 Entitlement Consumer] 顺序消费同单 8 条子项写入
+for (LineItem item : order.items) {
+    // 到期时间取历史最大水位线（被中间的 18m Pro 顶到 18 个月后！）
+    ledger.expiryTs = Math.max(ledger.expiryTs, item.trialEndTs);
+    // 但表层关联商品指针被排在后面的短周期子项覆盖！
+    ledger.lastBoundSkuPtr = item.sku;
+}`,
+          verdict: "<strong>埋下伏笔：</strong>成单这一刻，<code>expiryTs</code> 已经被长档顶到了 18 个月后，而表层 <code>lastBoundSkuPtr</code> 却指向了排在后面的短档掩护项（点下一步看撤单漏清过程）。"
+        }
+      },
+      {
+        headline: "第 2 帧：Play 异步撤单并全额退回 $8.89，但并发回滚丢包白留 18 个月「孤儿权益」！",
+        g1Bg: { plan: "Google AI Pro (5 TB) [👻 无账单孤儿权益生效中]", desc: "Play 订阅列表为空、$8.89 已全退，但云端 5TB/18个月仍在！", ultra: true },
+        sheet: null,
+        aftermath: {
+          mailOk: false,
+          mailTitle: "📧 Gmail：Google Play — 您的订单已取消（US$8.89 已全额原路退回）",
+          mailBody: "车内混入的 18m 硬件合作券未过 GetOffers 盘后复核，触发整张合单撤销；但双层状态机出现了不对称回滚：",
+          leftTitle: "① Play 账单层 (library.db)",
+          leftHtml: "❌ <b>活跃订阅 = 空 (0 笔)</b><br>整张 SOP 订单已被撤销退款，无活跃 <code>purchaseToken</code>（因此无法再拿去 mode=5 折算）。",
+          rightTitle: "② Google One 云端权益层",
+          rightHtml: "✅ <b>5 TB / AI Pro 权益依然在期！</b><br>并发回滚只清了表层短档指针或发生 CAS 乐观锁冲突丢包，底层 18 个月有效期未被清零。"
+        },
+        action: "收到取消退款邮件后查看 Play 订阅管理（已空）与 Google One 首页（5TB 依然在期）。",
+        whyNow: "Play 账单层和 Google One 权益层是跨库异步消息解耦的：整单并发推 8~12 条回滚事件时触发乐观锁版本冲突 / 指针错位，造成不对称回滚盲区。",
+        backend: {
+          play: { st: "st-err", badge: "REVOKED", vars: "ORD_MEGA -> CANCELED\nrefund = $8.89 (100%)\npurchaseToken = NULL" },
+          g1: { st: "st-race", badge: "ORPHAN!", vars: "CAS_version_conflict!\nlastSkuPtr cleared\nexpiryTs STILL +18m!" },
+          audit: { st: "st-err", badge: "TRIGGERED", vars: "GetOffers(18m_eft) = FALSE\nemit 8x parallel revoke()" },
+          code: `// [Async Reconciler -> G1 Ledger] 同一 uid 瞬间并发涌入 8~12 条 revoke 消息
+parallelStream(order.items).forEach(item -> {
+    // 1) 多线程同时写同一行 user_entitlement 触发乐观锁 CAS 冲突丢弃中间回滚事件；
+    // 2) 或状态机仅匹配 if (ledger.lastBoundSkuPtr == item.sku) reset()，漏掉已被覆盖的长周期水位线！
+    g1Db.tryOptimisticRollback(uid, item.sku); // 部分失败未重试 -> 残留孤儿权益！
+});`,
+          verdict: "<strong>产生孤儿权益的后台代码原因：</strong>同一 <code>uid</code> 在毫秒级并发收到多条子项回滚事件，触发状态机指针错位与乐观锁（CAS）写冲突，导致账单退了、云端权益没清干净。"
+        }
+      }
+    ]
+  },
+  {
+    id: "bug_30gb_plus_pro",
+    num: "BUG 04",
+    status: "高概率留Ultra孤儿",
+    statusCls: "st-alive",
+    name: "30GB 折 1 天 Ultra + 塞 Plus & Pro 同车的 4 种竞态结果",
+    origin: "Google One 30GB Script Analysis 实测修正",
+    frames: [
+      {
+        headline: "第 1 帧：拿在期 30GB 折算 1 天 Ultra，同时车里塞进 Plus + Pro 三层同结",
+        g1Bg: { plan: "Lite (30 GB) [在期老订单]", desc: "传 oldPurchaseToken 发起折算，同时夹带 Plus + Pro 垫底", ultra: false },
+        sheet: {
+          mode: "timeline",
+          title: "Google AI Plus (2 TB) + Google AI Pro (5 TB) + Google AI Ultra (20 TB)",
+          nodes: [
+            {
+              filled: true,
+              date: "今天",
+              price: "US$0.00",
+              tax: "旧 30GB 残值折算 1 天 Ultra",
+              subs: [
+                ["Google AI Ultra (20 TB) - 30GB残值折算 1 天", "US$0.00"],
+                ["Google AI Pro (5 TB) - 免费试用", "US$0.00"],
+                ["Google AI Plus (2 TB) - 免费试用", "US$0.00"]
+              ]
+            },
+            { filled: false, date: "明天 (1天后)", price: "US$99.99/month", tax: "税费另计", subs: [["Google AI Ultra (20 TB)", "US$99.99"]] }
+          ],
+          cta: "订阅"
+        },
+        action: "用已有 30GB 的 oldToken 折算 1 天 Ultra，并在同一购物车同时放入 Plus 和 Pro 提交（注意：只放 Pro 不放 Plus 极易全退归零）。",
+        whyNow: "成单瞬间旧 30GB 被不可逆标记为 SUPERSEDED（立刻从订阅管理消失），同时云端账本依次叠上 Plus -> Pro -> Ultra 三层状态，紧接着进入异步回滚竞态！",
+        backend: {
+          play: { st: "st-ok", badge: "SUPERSEDE", vars: "Order_30GB -> SUPERSEDED\n(旧30GB永久销毁消失)\nNewOrder = [Plus,Pro,Ultra1d]" },
+          g1: { st: "st-ok", badge: "3_LAYERS", vars: "stack = [Plus, Pro, Ultra]\ntopTier = ULTRA_20TB" },
+          audit: { st: "st-race", badge: "RACE_START", vars: "Pro trial triggers revoke\n3-layer rollback race..." },
+          code: `// [Play Acquire] 带 oldToken 替换合并成单
+oldOrder30GB.setState(STATE_SUPERSEDED); // 同步不可逆销毁！所以订阅管理里 30GB 立刻消失
+G1Ledger.applyBatch(uid, [PLUS_2TB, PRO_5TB, ULTRA_20TB_1D]); // 顶层升至 ULTRA
+AsyncReconciler.scheduleVerify(uid, delay=15_SECONDS);        // 即将触发 4 分支回滚竞态`,
+          verdict: "<strong>前置状态：</strong>旧 <code>30GB</code> 已被同步销毁（不可复活），而 <code>Plus + Pro</code> 为顶层 <code>Ultra</code> 垫了两层缓冲栈——点下一步切换查看盘后回滚的 4 条代码分支！"
+        }
+      },
+      {
+        headline: "第 2 帧（点选下方 4 个分支标签实时切换后台代码路径）：高概率白留 Ultra 类孤儿权益！",
+        g1Bg: { plan: "Google AI Ultra (20 TB) [类孤儿权益留存]", desc: "Play 查不到单，云端高概率卡住顶层 Ultra", ultra: true },
+        sheet: null,
+        aftermath: {
+          mailOk: true,
+          mailTitle: "🎲 多层回滚竞态分化出的 4 种真实结果（点击下方按钮同步切换后台代码状态）",
+          mailBody: "因为同时放了 Plus 和 Pro 两层垫底，异步撤单时的事件处理顺序与锁冲突会走出以下 4 条不同代码分支：",
+          branches: [
+            {
+              tab: "🟢 分支① 保留 Ultra (概率较高·类孤儿)",
+              g1Plan: "Google AI Ultra (20 TB) [类孤儿权益留存]",
+              g1Desc: "原 30GB 消失、新单已退，但顶层 Ultra 漏回滚成功留存！",
+              ultra: true,
+              leftTitle: "① Play 账单层状态",
+              leftHtml: "👻 原 30GB 已 <code>SUPERSEDED</code> 消失，新合单触发退款关闭，无后续自动扣费隐患。",
+              rightTitle: "② G1 权益层状态（高概率）",
+              rightHtml: "🎉 <b>保留了 Google AI Ultra！</b><br>下层 Plus/Pro 吸收了撤单事件或发生并发写冲突，顶层 Ultra 状态未被清零，形成类孤儿 Ultra！",
+              backend: {
+                play: { st: "st-err", badge: "REFUNDED", vars: "Order_30GB = SUPERSEDED\nNewOrder = CANCELED\nactiveOrders = []" },
+                g1: { st: "st-race", badge: "KEEP_ULTRA", vars: "revoke(Pro) hit CAS lock\ntopTier REMAINS ULTRA!\norphanState = TRUE" },
+                audit: { st: "st-race", badge: "BRANCH_1", vars: "partial rollback abort\ntop slot untouched" },
+                code: `// [分支 ① · 高概率] Plus + Pro 垫底引发并发回滚早退 / 乐观锁漏清顶层
+onRevokeEvent(item = PRO_5TB) {
+    // 撤单线程与 Plus/Ultra 状态更新发生版本冲突，或仅摘除了中间 Pro 节点后提前 return
+    if (!g1Db.compareAndSwapVersion(expectedVer)) return; // 丢弃整单清零动作！
+    // 结果：Play 账单全退了，但 G1 顶层 activeTier 依然停留在 ULTRA_20TB！
+}`,
+                verdict: "<strong>为什么放了 Plus+Pro 后留 Ultra 概率高：</strong>三层子项拉长了状态栈，中间层 <code>Pro</code> 触发撤单时高概率发生 CAS 版本冲突早退，直接把顶层 <code>Ultra</code> 孤儿化留存了下来！"
+              }
+            },
+            {
+              tab: "🔵 分支② 保留了 Pro",
+              g1Plan: "Google AI Pro (5 TB) [中间层留存]",
+              g1Desc: "顶层 1 天 Ultra 被剥离，回落停在中间层 Pro",
+              ultra: false,
+              leftTitle: "① Play 账单层状态",
+              leftHtml: "原 30GB 已消失，顶层 1 天折算 Ultra 行被回滚移除。",
+              rightTitle: "② G1 权益层状态",
+              rightHtml: "🔵 <b>保留了 Google AI Pro (5 TB)</b><br>回滚清除了最外层 Ultra，但停在了中间层 Pro 未继续往下清。",
+              backend: {
+                play: { st: "st-err", badge: "PART_REV", vars: "Ultra_1d -> REVOKED\nOrder_30GB -> GONE" },
+                g1: { st: "st-race", badge: "KEEP_PRO", vars: "pop(ULTRA) -> cursor=PRO\nactiveTier = PRO_5TB" },
+                audit: { st: "st-race", badge: "BRANCH_2", vars: "halted at layer 2 (Pro)" },
+                code: `// [分支 ②] 顶层 Ultra 折算行先被回滚弹出，中间层 Pro 漏检留存
+g1Stack.remove(ULTRA_20TB_1D);
+// 并发撤单队列消费中断，当前栈顶停留在第 2 层 PRO_5TB
+ledger.activeTier = g1Stack.peekTop(); // => PRO_5TB`,
+                verdict: "<strong>产生结果②的原因：</strong><code>Ultra</code> 1 天折算行随主账单回滚被弹出，但同车的 <code>Pro</code> 写入事件晚到一步覆盖了栈顶，最终留存 Pro。"
+              }
+            },
+            {
+              tab: "🟡 分支③ 保留了 Plus",
+              g1Plan: "Google AI Plus (2 TB) [垫底层留存]",
+              g1Desc: "Ultra 与 Pro 均被踢出，最合规的 Plus 垫底存活",
+              ultra: false,
+              leftTitle: "① Play 账单层状态",
+              leftHtml: "高阶违规项被剥离，仅剩合规的低阶 Plus 子项存活。",
+              rightTitle: "② G1 权益层状态",
+              rightHtml: "🟡 <b>保留了 Google AI Plus (2 TB)</b><br>Ultra 和 Pro 均被风控剥离，门槛最低的 Plus 托底成功。",
+              backend: {
+                play: { st: "st-race", badge: "SURVIVED_1", vars: "Ultra & Pro -> STRIPPED\nPlus -> ACTIVE" },
+                g1: { st: "st-ok", badge: "KEEP_PLUS", vars: "activeTier = PLUS_2TB\nquota = 2 TB" },
+                audit: { st: "st-ok", badge: "BRANCH_3", vars: "Plus passed GetOffers()" },
+                code: `// [分支 ③] 逐项资格审计：踢掉无资格高阶项，保留合规垫底项
+for (item : [ULTRA_1D, PRO_5TB, PLUS_2TB]) {
+    if (!GetOffers.isEligible(uid, item)) g1Stack.remove(item);
+}
+// PLUS_2TB 属于通用 play 试用池合法通过 -> 最终保留 PLUS_2TB`,
+                verdict: "<strong>产生结果③的原因：</strong><code>Plus</code> 具备真实 <code>play</code> 渠道资格未被撤单，高阶两项被精准剥离后由 Plus 稳态托底。"
+              }
+            },
+            {
+              tab: "🔴 分支④ 什么都没有 (原 30GB 蒸发)",
+              g1Plan: "免费基础版 (15 GB) [彻底归零]",
+              g1Desc: "0 权益，且原 30GB 订单因已被 SUPERSEDED 彻底消失找不到退款按钮",
+              ultra: false,
+              leftTitle: "① Play 账单层状态",
+              leftHtml: "❌ <b>活跃订阅 = 空！</b>旧 30GB 已 <code>SUPERSEDED</code> 销毁，去订阅管理连退款入口都找不到。",
+              rightTitle: "② G1 权益层状态",
+              rightHtml: "💔 <b>退回 15 GB 零权益</b>（尤其在只放 Pro 没放 Plus 时最易命中该分支）。",
+              backend: {
+                play: { st: "st-err", badge: "ALL_DEAD", vars: "Order_30GB = SUPERSEDED\nNewOrder = REVOKED\nactive = ∅" },
+                g1: { st: "st-err", badge: "RESET_15G", vars: "stack = []\nactiveTier = FREE_15GB" },
+                audit: { st: "st-err", badge: "BRANCH_4", vars: "atomic full wipe hit!" },
+                code: `// [分支 ④] 整单连坐彻底回滚（单混 Pro 无 Plus 缓冲时极易命中）
+PlayOrderService.revokeEntireOrder(newOrder); // 新单全退
+// 致命点：Play 状态机没有 "un-supersede" 逆向恢复旧单的逻辑！
+// oldOrder30GB 永远停留在 SUPERSEDED 终态 -> 新旧两头空，原 30GB 从订阅列表人间蒸发`,
+                verdict: "<strong>产生结果④与原单蒸发的原因：</strong><code>SUPERSEDED</code> 是单向不可逆终态，一旦新单全量回滚命中且无下层垫底残留，新旧两张单子就同归于尽了。"
+              }
+            }
+          ]
+        },
+        action: "成单经历盘后异步撤单后，点击中间画面的 4 个分支按钮对比各自对应的后台运行状态。",
+        whyNow: "四条分支完整解释了为什么塞入 Plus+Pro 后大概率能卡出类孤儿 Ultra，也解释了万一全退时原 30GB 为什么会消失。",
+        backend: {
+          play: { st: "st-err", badge: "REFUNDED", vars: "见当前选中分支" },
+          g1: { st: "st-race", badge: "RACE_4WAY", vars: "见当前选中分支" },
+          audit: { st: "st-race", badge: "4_OUTCOMES", vars: "见当前选中分支" },
+          code: "// 请点击中间画面的 4 个分支标签查看对应伪代码",
+          verdict: "点击上方 4 个结果标签即可实时切换后台状态。"
+        }
+      }
+    ]
+  },
+  {
+    id: "bug_plus_90c",
+    num: "BUG 05",
+    status: "部分扣款重灾区",
+    statusCls: "st-risky",
+    name: "Plus 跳板双主线同单 &「退回原始还倒扣 $0.90」机制",
+    origin: "Optimize Meeting Room Bug (本对话)",
+    frames: [
+      {
+        headline: "第 1 帧：为什么少个 Plus 就全拦、带了 Plus 就能弹出「Pro 5TB + Ultra 20TB」双主线账单？",
+        g1Bg: { plan: "在期 [Plus + Pro] 组合态", desc: "Plus 充当了短周期尺子与替身槽位", ultra: false },
+        sheet: {
+          mode: "timeline",
+          title: "Google AI Pro (5 TB) + Google AI Ultra (20 TB)",
+          nodes: [
+            { filled: true, date: "今天", price: "US$70.03", tax: "税费另计", subs: [["Google AI Ultra (20 TB) - 为期 21 天", "US$70.03"]] },
+            { filled: false, date: "开始日期：2026年12月27日", price: "US$99.99/month", tax: "税费另计", subs: [["Google AI Ultra (20 TB)", "US$99.99"]] },
+            { filled: false, date: "开始日期：2027年8月29日", price: "US$119.98/month", tax: "税费另计", subs: [["Ultra ($99.99) + Pro ($19.99)", "US$119.98"]] }
+          ],
+          cta: "订阅"
+        },
+        action: "单独只有 Pro 的号换 Ultra 只能付 $99.99 整月；但原单带了 Plus（或把 Addon + Pro 12m 夹在一起）就能拉出双主线或 21 天短锚点收银台。",
+        whyNow: "因为原单里的 Plus 提供了『本月 27 日』的短账单锚点，且替换目标指向了 Plus 替身坑位，Acquire 入场静态检查未拦住剩下的 KEEP=6 Pro，放行了双主线同单！",
+        backend: {
+          play: { st: "st-race", badge: "DUAL_MAIN!", vars: "keep: g1.2tb.ai (Pro)\nreplace: Plus -> Ultra\n2 main plans in 1 SOP!" },
+          g1: { st: "st-ok", badge: "PENDING", vars: "awaiting commit..." },
+          audit: { st: "st-race", badge: "STATIC_ONLY", vars: "Acquire checks pairwise\nmissed Keep(Pro)+New(Ultra)" },
+          code: `// [Play Acquire 入场校验盲区]
+// 原单为 [Plus(anchor=12月27日), Pro(free_until=明年8月29日)]
+// 请求：Pro 设 KEEP_EXISTING(6)，把 Plus 替换为 Ultra 20TB
+validateSlotReplacement(oldItem = PLUS, newItem = ULTRA); // 单槽顺向升级 -> PASS!
+// 盲区：未二次校验 KEEP 留下来的 Pro 与新换入的 Ultra 同属互斥主套餐组！`,
+          verdict: "<strong>Plus 的真正作用：</strong>它既是切出 21 天（<code>$70.03</code>）的『短周期尺子』，又是替 Pro 挨刀被替换掉的『替身坑位』，从而绕过单次入场校验造出了双主线同单！"
+        }
+      },
+      {
+        headline: "第 2 帧（点击切换 3 种结算结局）：揭秘为什么会「不仅退回原始 15GB，还被部分扣款 -$0.90」！",
+        g1Bg: { plan: "免费基础版 (15 GB) [赔了权益又折 $0.90]", desc: "盘后分项撤单导致退大留小 / 微周期折算扣损", ultra: false },
+        sheet: null,
+        aftermath: {
+          mailOk: false,
+          mailTitle: "💸 盘后异步对账的 3 种结算结局（重点拆解『退回原始还扣钱』的底层财务代码）",
+          mailBody: "越南群友实测 Addon + Pro 12m 夹单以及你跨区实测出现的 3 种结局，点击切换查看各自后台财务执行逻辑：",
+          branches: [
+            {
+              tab: "🔴 结局③ 退回原始 15GB + 部分扣款 (-$0.90)",
+              g1Plan: "免费基础版 (15 GB) [0 权益 + 净亏 $0.90]",
+              g1Desc: "主套餐撤单触发 G1 清零，但同单垫底小付费项未退或被扣瞬时占用费",
+              ultra: false,
+              leftTitle: "① Play 财务行分拆结算 (SOP Split)",
+              leftHtml: "💸 <b>退大留小 / 折算扣损：</b>Play 财务按每个 Line Item 独立算账——违规的 <code>Pro 12m</code> 行被撤掉，但同单夹带的 <code>$0.90</code> 付费插件/微额锚点行本身合规<b>没被一起退掉</b>（或扣除了成单到撤单间的按秒/汇损差额）！",
+              rightTitle: "② G1 权益层连坐清零",
+              rightHtml: "💔 <b>直接打回 15 GB！</b><br>主套餐 <code>Pro</code> 的撤单消息直接把 Google One 容量与 AI 会员重置回 15GB（单独剩个插件给不了任何容量和 AI 权益），造成『会员没了、钱还少退 $0.90』！",
+              backend: {
+                play: { st: "st-err", badge: "CHARGE_$0.9", vars: "Line[0] Pro12m -> REVOKED\nLine[1] Addon -> KEPT($0.90)\nnetCharged = -$0.90!" },
+                g1: { st: "st-err", badge: "WIPED_15G", vars: "onRevoke(Pro12m) ->\nresetStorage(15_GB)\naiAccess = FALSE" },
+                audit: { st: "st-err", badge: "SPLIT_TRAP", vars: "地区/资格不符触发分项撤单" },
+                code: `// [Play Finance & G1 Webhook] 为什么退回原始还扣了 $0.90？
+// 同一张 SOP 合单包含：[Line1: Paid_Addon($0.90), Line2: Pro_12m_eft($0)]
+if (!Reconciler.checkRegionAndEligibility(uid, Line2_Pro12m)) {
+    PlayFinance.revokeLineItem(Line2_Pro12m);     // 只撤掉了违规的 Pro 行！
+    G1Entitlement.onMainPlanRevoked(uid);         // 主套餐被撤 -> G1 直接打回 15GB 零权益！
+    // 而 Line1_Paid_Addon($0.90) 本身是合法付费项，Play 财务不退这一行（或扣除当期折算税汇差）！
+}`,
+                verdict: "<strong>部分扣款铁证：</strong>合单在 Play 财务底层是按 <code>Line Item</code> 独立退费的——违规主线被撤导致 G1 清零回 15GB，但同车合法的微额付费搭子（<code>$0.90</code>）没退，于是赔了夫人又折兵！"
+              }
+            },
+            {
+              tab: "🟢 结局① 稳态拿到 Ultra",
+              g1Plan: "Google AI Ultra (20 TB) [正式生效]",
+              g1Desc: "地区/卡段全干净且 Ultra 排末位压轴覆盖成功",
+              ultra: true,
+              leftTitle: "① Play 账单层",
+              leftHtml: "✅ 所有子项均通过地区与卡段校验，订单保持 <code>ACTIVE</code>。",
+              rightTitle: "② G1 权益层",
+              rightHtml: "🎉 末位压轴的 <code>Ultra</code> 覆盖生效，完整获得 20TB + 4c 高阶额度。",
+              backend: {
+                play: { st: "st-ok", badge: "ACTIVE", vars: "all lines eligible\nregion match = TRUE" },
+                g1: { st: "st-ok", badge: "ULTRA_20T", vars: "maxTier = ULTRA_20TB\npaymentState = 1" },
+                audit: { st: "st-ok", badge: "CLEAN", vars: "0 revocations" },
+                code: `// [结局 ①] 账号归属区、IP、付款资料国家三者一致，且无毒丸 partner-eft
+assert Reconciler.verifyAllLines(order) == PASS;
+G1Entitlement.commitHighestTier(uid, ULTRA_20TB);`,
+                verdict: "<strong>成功条件：</strong>地区与付款资料完全对齐、车内无跨区毒丸券，且 Ultra 位于有效覆盖槽位。"
+              }
+            },
+            {
+              tab: "🟡 结局② 降级只得到 Plus",
+              g1Plan: "Google AI Plus (2 TB) [降级留存]",
+              g1Desc: "高阶项被剥离或 Plus 排末位覆盖了显示指针",
+              ultra: false,
+              leftTitle: "① Play 账单层",
+              leftHtml: "高阶项因资格/预授权失败被剥离，仅剩 Plus 计费行存活。",
+              rightTitle: "② G1 权益层",
+              rightHtml: "🟡 最终账号仅激活 <b>AI Plus</b>。",
+              backend: {
+                play: { st: "st-race", badge: "DOWNGRADE", vars: "high tier stripped\nPlus line ACTIVE" },
+                g1: { st: "st-race", badge: "PLUS_ONLY", vars: "activeTier = PLUS" },
+                audit: { st: "st-race", badge: "PARTIAL", vars: "fallback to Plus" },
+                code: `// [结局 ②] 高阶行扣款/资格回滚，仅保留垫底 Plus 行（或手动拼车把 Plus 排在了末位覆盖）
+PlayFinance.revokeLineItem(highTierLine);
+G1Entitlement.recomputeFromSurviving([PLUS_LINE]); // => PLUS`,
+                verdict: "<strong>降级成因：</strong>高阶子项被单独剥离回滚，只剩合规率最高的 Plus 存活。"
+              }
+            }
+          ]
+        },
+        action: "对比点击上方 3 个结局标签，重点看默认选中的『结局③ 退回原始 + 扣 $0.90』财务分拆代码。",
+        whyNow: "彻底揭开了跨区/夹单失败时『不是原路全退，而是退回 15GB 还少几毛~几美金』的底层账务机制。",
+        backend: {
+          play: { st: "st-err", badge: "SPLIT", vars: "见选中结局" },
+          g1: { st: "st-err", badge: "SPLIT", vars: "见选中结局" },
+          audit: { st: "st-err", badge: "SPLIT", vars: "见选中结局" },
+          code: "// 点击中间标签切换",
+          verdict: "见上方选中分支。"
+        }
+      }
+    ]
+  },
+  {
+    id: "bug_parallel_acq",
+    num: "BUG 06",
+    status: "鉴权绕过机制",
+    statusCls: "st-alive",
+    name: "平行 .acq 1 折连吃两轮 & $1.99 实付破除 4c 试用阉割锁",
+    origin: "Google One Tools Usage Guide (96项爆破)",
+    frames: [
+      {
+        headline: "第 1 帧：带 .acq 与不带 .acq 两套平行 1 折 SKU，绕过新客限制连吃 6 个月 1 折！",
+        g1Bg: { plan: "首轮 3 个月 1 折 Ultra ($9.99/月) 即将到期", desc: "常规认知老号不能再领拉新 1 折，但底层藏着无 .acq 平行 SKU", ultra: true },
+        sheet: {
+          mode: "timeline",
+          title: "Google AI Ultra (20 TB)",
+          nodes: [
+            { filled: true, date: "今天 (切换平行无 .acq 升级档：g1.20tb.3months_ip_90p)", price: "US$9.99", tax: "前 3 个月 1 折再续一轮", subs: [["Google AI Ultra (20 TB) - 首 3 期特价 (90% off)", "US$9.99/月"]] },
+            { filled: false, date: "3 个月后", price: "US$99.99/month", tax: "税费另计", subs: [["Google AI Ultra (20 TB)", "US$99.99"]] }
+          ],
+          cta: "订阅"
+        },
+        action: "首轮用带 .acq 后缀的拉新 1 折（g1.20tb.3months_ip_90p.acq），吃满 3 个月后再扫出不带 .acq 的平行 SKU（g1.20tb.3months_ip_90p）无缝再续 3 个月 1 折！",
+        whyNow: "Google 促销配置把 Acquisition（纯新客 .acq）和 Upgrade（存量升级无 .acq）建成了两个独立 Product ID，互斥计数器没有跨 SKU 打通！（注：目前 Ultra 90p 已下架，Pro 折扣族仍存）",
+        backend: {
+          play: { st: "st-ok", badge: "2ND_PROMO", vars: "used: ..._90p.acq\nnew : ..._90p (no .acq)\nskuId collision = FALSE!" },
+          g1: { st: "st-ok", badge: "PAID_STATE", vars: "paymentState = 1 (PAID)\ncolabUnits = 1000/mo" },
+          audit: { st: "st-ok", badge: "OFFICIAL", vars: "tags = [play, upgrade]\n100% compliant promo" },
+          code: `// [Play Promo Eligibility Check] 优惠资格按独立 SKU + OfferTag 隔离计数
+bool hasUsedAcq = history.contains("g1.20tb.3months_ip_90p.acq"); // true
+// 但无 .acq 的平行升级 SKU 走的是 upgrade 计数器，不查 .acq 历史！
+bool canUseUpgradePromo = !history.contains("g1.20tb.3months_ip_90p"); // true -> 放行第2轮1折！`,
+          verdict: "<strong>平行词根漏洞：</strong><code>.acq</code> 与无 <code>.acq</code> 在后台是两套独立计数的促销商品 ID，老号借此实现了首期特价连续两轮。"
+        }
+      },
+      {
+        headline: "第 2 帧：为什么 $0 免费 Pro 在 Antigravity 会锁 4c 模型，而 $1.99 的 1 折 Pro 满血全开？",
+        g1Bg: { plan: "Google AI Pro (5 TB) · $1.99/月 (12months_ip_90p)", desc: "paymentState=1 正式实付态 · Antigravity 4c / Claude / Colab 满血解锁", ultra: true },
+        sheet: null,
+        aftermath: {
+          mailOk: true,
+          mailTitle: "🔓 下游 AI 服务（Antigravity / Colab）鉴权网关的真实判断代码对比",
+          mailBody: "下游鉴权网关根本不看你付了 $19.99 还是 $1.99，只查账本里的 paymentState 枚举值和硬件容器来源：",
+          leftTitle: "🔒 $0 免费试用档 (eft / freetrial)",
+          leftHtml: "账单标记 <code>paymentState = 2 (FREE_TRIAL)</code>：<br>• 网页版 Gemini 与 5TB 网盘可用；<br>• <b>Antigravity 鉴权网关直接置灰锁死 4c (Carbon/Argon/Neon)</b>，且不发每月 Colab 计算单元！（唯独部分经过 <code>mode=5</code> 二次换单的 <code>subs_variant</code> 硬件容器可脱掉首单试用标）。",
+          rightTitle: "✅ $1.99 实付 1 折档 (ip_90p / introprice)",
+          rightHtml: "账单标记 <code>paymentState = 1 (PAYMENT_RECEIVED)</code>：<br>• 哪怕只付了 1 折 <b>US$1.99</b>（或 $0.49），在底层枚举里也与 $19.99 全价户完全等价；<br>• <b>100% 满血解锁 Antigravity 4c + 200 Colab 计算单元</b>！"
+        },
+        action: "对比使用 $0 免费试用 Pro 与 $1.99 首年 1 折实付 Pro (g1.2tb.ai.12months_ip_90p) 登录 Antigravity 客户端。",
+        whyNow: "Introductory Price (ip_*) 在 Play Billing 协议里属于正式付费周期 (paymentState=1)，不带 FREE_TRIAL 标签，天然穿透一切试用阉割锁。",
+        backend: {
+          play: { st: "st-ok", badge: "STATE=1", vars: "eft -> paymentState = 2\nip_90p -> paymentState = 1\npaid = $1.99" },
+          g1: { st: "st-ok", badge: "4C_UNLOCK", vars: "isTrial = (state == 2)\nip_90p.isTrial => FALSE!" },
+          audit: { st: "st-ok", badge: "SAFE", vars: "zero clawback risk" },
+          code: `// [Antigravity / Colab Downstream Entitlement Gate]
+if (sub.tier == PRO && sub.paymentState == PAYMENT_STATE_FREE_TRIAL_2 && !sub.isHardwareBundled) {
+    restrictModels(["4c-carbon", "argon", "neon"]); // $0 免费试用被锁 4c 的真正代码位置！
+    grantColabUnits(0);
+} else if (sub.paymentState == PAYMENT_STATE_RECEIVED_1) {
+    unlockAllProModels(); // $1.99 折扣档 paymentState == 1，等同 $19.99 全价户满血放行！
+}`,
+          verdict: "<strong>破锁根因：</strong>下游 AI 工具不查实付金额多少，只认 <code>paymentState == 1</code>；花 <code>$1.99</code> 走 <code>introprice</code> 直接拿到了正式付费身份标。"
+        }
+      }
+    ]
+  },
+  {
+    id: "bug_v11_prorate",
+    num: "BUG 07",
+    status: "现行唯一主力",
+    statusCls: "st-alive",
+    name: "$0 连叠 26.5 个月 Pro 按「$19.99 正价」虚增 $529 残值折算 Ultra",
+    origin: "Google One 30GB Script Analysis (三)",
+    frames: [
+      {
+        headline: "第 1 帧：同容器连吃 4 张免费券（12+6+6+6），实付 $0 把账面到期日推到 26.5 个月后",
+        g1Bg: { plan: "Google AI Pro (5 TB) · 剩余约 26.5 个月", desc: "累计实付 US$0.00 · 持有活跃 purchaseToken", ultra: false },
+        sheet: {
+          mode: "timeline",
+          title: "Google AI Pro (5 TB)",
+          nodes: [
+            { filled: true, date: "今天 (第 4 棒串行叠加：6months-eft-ss-2026)", price: "US$0.00", tax: "同容器多 Offer 累加", subs: [["12m + 6m + 6m + 6m 串行顺延", "累计 ≈ 800 天 (26.5个月)"]] },
+            { filled: false, date: "26.5 个月后", price: "US$19.99/month", tax: "税费另计", subs: [["Google AI Pro (5 TB)", "US$19.99"]] }
+          ],
+          cta: "订阅"
+        },
+        action: "对 g1.2tb.ai.subs_variant 容器依次用 mode=5 串行提交 12months-eft -> 6months-eft -> 6months-eft-2 -> 6months-eft-ss-2026。",
+        whyNow: "同一 SKU 下的不同 offerId 各自独立核销，且每次换单把免费期顺延累加到了同一张活跃订单的 validUntilTimestamp 上！",
+        backend: {
+          play: { st: "st-ok", badge: "STACK_800D", vars: "sku = subs_variant\nvalidUntil = now + 800d\ntotalActualPaid = $0.00!" },
+          g1: { st: "st-ok", badge: "PRO_ACTIVE", vars: "activeTier = PRO_5TB\nautoRenewing = TRUE" },
+          audit: { st: "st-ok", badge: "VALID_TOK", vars: "live purchaseToken in DB" },
+          code: `// [Play Offer Stacking] 同容器不同 offerId 串行顺延有效期
+for (offerId : ["12months-eft", "6months-eft", "6months-eft-2", "6months-eft-ss-2026"]) {
+    order.validUntilTs += OfferCatalog.getFreeDurationMs(offerId); // 累加至 ~26.5 个月
+    order.actualPaidMicros += 0;                                   // 历史实付总额依然是 $0.00！
+}`,
+          verdict: "<strong>蓄水完成：</strong>账单层拿到了一张<strong>实付为 $0、但合法有效期高达 26.5 个月</strong>的真实活跃 Token——点下一步看 Google 折算公式怎么算出 $529 残值的！"
+        }
+      },
+      {
+        headline: "第 2 帧（现行核心公式漏洞）：mode=5 不查实付 $0，竟按 $19.99 官方标价估值 $529 折抵 +159 天 Ultra！",
+        g1Bg: { plan: "Google AI Ultra (20 TB) · 首期直管 190 天 (6.3个月)", desc: "付 1 个月 $99.99 管半年多（等效 1.6 折 · 100% 稳解锁 4c）", ultra: true },
+        sheet: {
+          mode: "timeline",
+          title: "Google AI Ultra (20 TB)",
+          nodes: [
+            { filled: true, date: "今天", price: "US$99.99", tax: "税费另计", subs: [["190 天（包含根据您的当前方案所剩时间折算出的 159 天）", ""]] },
+            { filled: false, date: "开始日期：190 天后", price: "US$99.99/month", tax: "税费另计", subs: [["Google AI Ultra (20 TB)", "US$99.99"]] }
+          ],
+          cta: "订阅"
+        },
+        action: "对在期长周期 $0 Pro 发起 CHARGE_FULL_PRICE (整单 mode=5 / 8.0+ 逐项 mode=4) 升级 Ultra 20TB。",
+        whyNow: "计费引擎算残值时直接拿『剩余天数 × 旧套餐目录标准月价($19.99)』，完全没乘你当初的实付折扣率(0%)，凭空造出 $529 账面残值！",
+        backend: {
+          play: { st: "st-ok", badge: "VAL=$529!", vars: "remMonths = 26.5\nval = 26.5 * $19.99 = $529.7\nbonus = $529.7/$99.99*30\n=> +159 days!" },
+          g1: { st: "st-ok", badge: "PAID_ULTRA", vars: "activeTier = ULTRA_20TB\npaymentState = 1 (实付$99.99)\nvalidDays = 31+159 = 190d" },
+          audit: { st: "st-ok", badge: "WHITELISTED", vars: "mode=5 is officially allowed\n0 revoke risk!" },
+          code: `// [Play CHARGE_FULL_PRICE (mode=5) Proration Formula] 标价残值估值漏洞！
+double remainingMonths = (oldOrder.validUntilTs - nowTs) / ONE_MONTH_MS; // 26.5 个月
+// ❌ 漏洞点：读取的是 Catalog 官方正价 ($19.99)，而不是 oldOrder.actualPaid ($0.00)！
+double creditUSD = remainingMonths * Catalog.getBaseMonthlyPrice("g1.2tb.ai"); // = US$529.73!
+int proratedDays = (int) Math.round((creditUSD / 99.99) * 30.0);               // = +159 天！
+newUltraOrder.dueToday = 99.99;                // 今天真付 1 期 -> 成为尊贵 Paid Ultra 用户
+newUltraOrder.nextBillingDate = now + 31 + proratedDays; // 首期直管 190 天（等效 1.6 折）！`,
+          verdict: "<strong>现行唯一正面放行主力：</strong>既符合 Google 2026 强制 <code>mode=5</code> 先收首月全款的白名单，又合法利用『标价残值公式不看历史实付 $0』把免费时长兑换成了真金白银的 Paid Ultra 天数！"
+        }
+      }
+    ]
+  },
+  {
+    id: "bug_12m_ultra_link",
+    num: "BUG 08",
+    status: "早期点订直成",
+    statusCls: "st-patched",
+    name: "早期 multiline 链接点订阅当场直接生效 & 后期三波封堵",
+    origin: "Google One Tools Usage Guide (Base64 拆解)",
+    frames: [
+      {
+        headline: "第 1 帧：网页 eacquire/multiline 传入静态 offerToken，直弹 12 个月 $0 Ultra + YouTube",
+        g1Bg: { plan: "免费基础版 (15 GB)", desc: "早期仅在 Google One 前端 UI 藏了按钮", ultra: false },
+        sheet: {
+          mode: "timeline",
+          title: "Google AI Ultra (20 TB) + YouTube Premium Individual",
+          nodes: [
+            {
+              filled: true,
+              date: "今天",
+              price: "US$0.00",
+              tax: "仅绑卡 $1 预授权验证",
+              subs: [
+                ["Google AI Ultra (20 TB) - 12 个月免费试用 (eft-12month)", "US$0.00"],
+                ["YouTube Premium 个人版附加包 - 1 个月免费试用", "US$0.00"]
+              ]
+            },
+            { filled: false, date: "1 年后", price: "US$99.99/month", tax: "税费另计", subs: [["Google AI Ultra (20 TB)", "US$99.99"]] }
+          ],
+          cta: "订阅"
+        },
+        action: "打开内嵌静态签名 offerToken (AYrTWi65...) 的 tokenized.play.google.com/eacquire/multiline 链接或初代脚本拉起 eft-12month。",
+        whyNow: "静态 offerToken 只签了商品与活动有效期，没有绑定具体用户 UID 或硬件 IMEI，任何绑卡账号都能直接唤醒 $0 收银台。",
+        backend: {
+          play: { st: "st-ok", badge: "STATIC_TOK", vars: "sku = g1.play.20tb\noffer = eft-12month\ntokenSig = VALID (unbound)" },
+          g1: { st: "st-ok", badge: "UI_BYPASSED", vars: "G1 App UI skipped\ndirect Play web sheet" },
+          audit: { st: "st-ok", badge: "NO_GUARD", vars: "post-check NOT deployed yet" },
+          code: `// [Early Play Web Acquire] 校验静态加密 offerToken
+Offer tok = Crypto.verifyPlayOfferToken(req.ear[13].offerToken);
+assert tok.notExpired(); // 仅验签名与活动时间，未校验 tok.boundHardwareId 或 uid 白名单！
+renderWebCheckoutSheet(dueToday = 0.00, duration = "12 months");`,
+          verdict: "<strong>入场无校验：</strong>这串 Base64 <code>offerToken</code> 是全网通用的静态签名令牌，只要没下架，任何号喂给 Play 都能出 $0 账单。"
+        }
+      },
+      {
+        headline: "第 2 帧（点击订阅 -> 当场 100% 直接生效！）：揭秘早期为什么不退单、直接入账 1 年",
+        g1Bg: { plan: "Google AI Ultra (20 TB) · 12 个月正式生效", desc: "当场激活！1,000 Colab 单元 + 5 人家庭组共享全部秒到账", ultra: true },
+        sheet: null,
+        aftermath: {
+          mailOk: true,
+          mailTitle: "🎉 早期点击【订阅】当场直接生效（0 秒退 · 正式入库 365 天）",
+          mailBody: "对比早期后台代码与 11 月下旬补丁后的后台代码，一眼看懂为什么早期点完就真成了：",
+          leftTitle: "🔓 早期后台代码（无 GetOffers 反查）",
+          leftHtml: "Google One 后端收到 Play 成交通知后<b>无条件信任 Play 出单结果</b>，直接写入 12 个月正式 Ultra 权益并发放 Colab 算力与家庭组共享权限！",
+          rightTitle: "🛡️ 11 月下旬后后台代码（新增 3~5s 秒退）",
+          rightHtml: "新增了异步反查闸门：成单 3~5 秒内调 <code>GetOffers(uid)</code> 查官方资格库，没发过资格立刻调 <code>Play.revoke()</code> 自动撤单。"
+        },
+        action: "在收银台点下【订阅】按钮。",
+        whyNow: "早期架构『君子防前端、后端全信 Play』——没有部署成单后的 GetOffers 反查守护协程，所以点订阅就是 100% 真实落库生效！",
+        backend: {
+          play: { st: "st-ok", badge: "ACTIVE_1Y", vars: "order = ORD_ULTRA12M\nstate = ACTIVE (365d)" },
+          g1: { st: "st-ok", badge: "DIRECT_ON!", vars: "trustPlayWebhook = TRUE\nactiveTier = ULTRA_20TB\nfamilyShare = 5 seats ON" },
+          audit: { st: "st-ok", badge: "DISABLED", vars: "GetOffers guard = NULL\n0 auto-revoke!" },
+          code: `// [2025 Early G1 Webhook Handler] 早期为什么点订阅直接生效？
+onPlayPurchaseWebhook(Order ord) {
+    // 早期完全没有 if (!GetOffers.hasOffer(ord.uid)) revoke(ord) 这行代码！
+    // 后端默认："既然 Play 收银台都让他付成功了，说明他一定有资格"
+    G1Database.grantEntitlement(ord.uid, TIER_ULTRA, ord.validUntilTs); // 直接生效 12 个月！
+    FamilyGroupService.propagateToMembers(ord.uid, TIER_ULTRA);         // 家庭组同步生效！
+}`,
+          verdict: "<strong>直接生效的根本代码原因：</strong>前端 UI 以为后端会验，后端以为 Play 验过了，Play 以为能拿到 <code>offerToken</code> 的就是合法前端给的——三方互信造就了点订直成！"
+        }
+      },
+      {
+        headline: "第 3 帧（事后补救）：删架 eft-12month + 数据库人工跑「$0.00 approved refund」批处理清退",
+        g1Bg: { plan: "免费基础版 (15 GB) [事后批处理强退]", desc: "主号强退 + 家庭组子号 Ultra 权益连带断崖清零", ultra: false },
+        sheet: null,
+        aftermath: {
+          mailOk: false,
+          mailTitle: "📧 数周后批处理通知：\"$0.00 approved refund\"（已批准 $0.00 退款）",
+          mailBody: "正因为早期已经落入了正式库，常规实时风控拦不住，官方安全团队只能事后在数据库跑离线批处理脚本（Mass Clawback）：",
+          leftTitle: "① 离线 SQL 批处理清退",
+          leftHtml: "扫描所有 <code>sku=g1.play.20tb/ai.pro & paid=$0 & hardware_claim=NULL</code> 的存量订单（尤其同卡头绑多号/开单10秒秒关续订号），批量强制退款终止。",
+          rightTitle: "② 家庭组级联吊销",
+          rightHtml: "主号 <code>grantEntitlement</code> 被批处理抹除瞬间，触发家庭组级联回调，所有共享成员同步掉回 15GB。"
+        },
+        action: "事隔数周后，被批处理命中的零元 Ultra 账号收到 $0.00 退款邮件。",
+        whyNow: "此后 Google 彻底撤架了 Ultra 的 eft-12month，并在 11 月下旬把第 2 帧说的 3~5 秒 GetOffers 实时反查焊死进了生产环境。",
+        backend: {
+          play: { st: "st-err", badge: "CLAWBACK", vars: "batchJob = MASS_REVOKE\nrefundNotice = $0.00" },
+          g1: { st: "st-err", badge: "CASCADE_0", vars: "owner -> 15GB\nfamilyMembers -> 15GB" },
+          audit: { st: "st-err", badge: "PATCHED", vars: "1) delist eft-12month\n2) enable 5s GetOffers guard" },
+          code: `// [Google Billing Security Offline Batch Job] 事后离线一刀切批处理清退
+SELECT order_id, uid FROM subscriptions
+WHERE offer_id = 'eft-12month' AND paid_micros = 0 AND device_redemption_token IS NULL;
+// 批量执行强制退订并级联清空家庭组
+for (row : rows) {
+    PlayAdmin.forceRefundAndCancel(row.order_id, "$0.00 approved refund");
+    FamilyGroupService.revokeSharedTier(row.uid);
+}`,
+          verdict: "<strong>演进终局：</strong>早期点订直成靠的是后端无反查；事后清退靠的是离线 SQL 批处理；而今天所有隐藏券秒退则是因为 3~5 秒实时 <code>GetOffers</code> 守护进程已常驻。"
+        }
+      }
+    ]
+  }
+];
+
+let curBugIdx = 0;
+let curFrameIdx = 0;
+let curBranchIdx = 0;
+let sheetTheme = "dark";
+let autoTimer = null;
+
+function setBranch(bIdx) {
+  curBranchIdx = bIdx;
+  renderStage();
+}
+
+function setSheetTheme(theme) {
+  sheetTheme = theme;
+  document.getElementById("btnThemeDark").className = "theme-btn" + (theme === "dark" ? " active" : "");
+  document.getElementById("btnThemeLight").className = "theme-btn" + (theme === "light" ? " active" : "");
+  renderStage();
+}
+
+function selectBug(idx) {
+  stopAutoPlay();
+  curBugIdx = idx;
+  curFrameIdx = 0;
+  curBranchIdx = 0;
+  renderPlaylist();
+  renderStage();
+}
+
+function goToFrame(fIdx) {
+  const bug = BUG_SHOWCASE[curBugIdx];
+  if (fIdx >= 0 && fIdx < bug.frames.length) {
+    curFrameIdx = fIdx;
+    curBranchIdx = 0;
+    renderStage();
+  }
+}
+
+function prevFrame() {
+  stopAutoPlay();
+  if (curFrameIdx > 0) {
+    curFrameIdx -= 1;
+    curBranchIdx = 0;
+    renderStage();
+  }
+}
+
+function nextFrame() {
+  const bug = BUG_SHOWCASE[curBugIdx];
+  if (curFrameIdx < bug.frames.length - 1) {
+    curFrameIdx += 1;
+    curBranchIdx = 0;
+    renderStage();
+  } else {
+    stopAutoPlay();
+  }
+}
+
+function onSubscribeClick() {
+  const btn = document.getElementById("pmSubBtn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "正在提交结算网关…";
+  }
+  setTimeout(() => {
+    const bug = BUG_SHOWCASE[curBugIdx];
+    curFrameIdx = (curFrameIdx < bug.frames.length - 1) ? (curFrameIdx + 1) : 0;
+    curBranchIdx = 0;
+    renderStage();
+  }, 240);
+}
+
+function stopAutoPlay() {
+  if (autoTimer) {
+    clearInterval(autoTimer);
+    autoTimer = null;
+  }
+  const btn = document.getElementById("btnAuto");
+  if (btn) btn.textContent = "🎬 自动连播";
+}
+
+function toggleAutoPlay() {
+  if (autoTimer) {
+    stopAutoPlay();
+    return;
+  }
+  const bug = BUG_SHOWCASE[curBugIdx];
+  if (curFrameIdx >= bug.frames.length - 1) {
+    curFrameIdx = 0;
+    curBranchIdx = 0;
+    renderStage();
+  }
+  document.getElementById("btnAuto").textContent = "⏸ 暂停";
+  autoTimer = setInterval(() => {
+    const b = BUG_SHOWCASE[curBugIdx];
+    if (curFrameIdx < b.frames.length - 1) {
+      curFrameIdx += 1;
+      curBranchIdx = 0;
+      renderStage();
+    } else {
+      stopAutoPlay();
+    }
+  }, 4200);
+}
+
+function renderPlaylist() {
+  const box = document.getElementById("playlistBox");
+  box.innerHTML = BUG_SHOWCASE.map((b, i) => `
+    <button class="bug-item ${i === curBugIdx ? 'active' : ''}" onclick="selectBug(${i})">
+      <div class="bug-badge-row">
+        <span class="bug-num">${b.num}</span>
+        <span class="bug-status ${b.statusCls}">${b.status}</span>
+      </div>
+      <div class="bug-name">${b.name}</div>
+      <div class="bug-origin">${b.origin} · ${b.frames.length} 步</div>
+    </button>
+  `).join("");
+}
+
+function renderPlaySheetHtml(sh) {
+  const topBar = `<div class="pm-top"><span>Google Play</span><span>✕</span></div>`;
+  if (sh.mode === "error") {
+    return `
+      ${topBar}
+      <div class="pm-err-body">
+        <div class="pm-err-h">${sh.errTitle}</div>
+        <div class="pm-err-p">${sh.errBody} <span class="pm-err-link">${sh.errLink || ""}</span></div>
+        <button class="pm-btn" onclick="onSubscribeClick()">确定（从第 1 步重播）</button>
+      </div>
+    `;
+  }
+  const bulletsHtml = sh.bullets
+    ? `<ul class="pm-cart-bullets">${sh.bullets.map(x => `<li>${x}</li>`).join("")}</ul>`
+    : `<div class="pm-vendor">Google One</div>`;
+  const prodHeader = `
+    <div class="pm-prod">
+      <div class="pm-g1-icon"><span>1</span></div>
+      <div style="flex:1;">
+        <div class="pm-title">${sh.title}</div>
+        ${bulletsHtml}
+      </div>
+    </div>
+  `;
+  const payAndCta = `
+    <div class="pm-card-row">
+      <div><span class="pm-visa">VISA</span>Visa-8888</div>
+      <span style="color:var(--pm-sub);">›</span>
+    </div>
+    <div class="pm-foot">您可以随时在 Google Play 的“订阅”中取消订阅。点击下方“订阅”推进后台状态机。</div>
+    <div class="pm-cta-box">
+      <button id="pmSubBtn" class="pm-btn" onclick="onSubscribeClick()">${sh.cta || "订阅"}</button>
+    </div>
+  `;
+  if (sh.mode === "split") {
+    const itemsHtml = sh.items.map(r => `<div class="pm-split-item"><span>${r[0]}</span><span>${r[1]}</span></div>`).join("");
+    return `${topBar}${prodHeader}<div class="pm-sec-head">即将扣款</div><div class="pm-split-box"><div class="pm-split-main"><span>${sh.startRow[0]}</span><span>${sh.startRow[1]}</span></div>${itemsHtml}<div style="font-size:10.5px;color:var(--pm-sub);margin-top:6px;">查看所含税费 ⓘ</div></div>${payAndCta}`;
+  }
+  if (sh.mode === "strip") {
+    return `${topBar}${prodHeader}<div class="pm-strip-box"><div class="pm-strip-top"><span style="font-size:13px;font-weight:500;">${sh.dateLeft}</span><div style="text-align:right;"><div style="font-size:13px;font-weight:600;">${sh.priceRight}</div><div style="font-size:10.5px;color:var(--pm-sub);">${sh.taxRight}</div></div></div><ul class="pm-strip-bullets"><li>• 您可以随时在 Google Play 的“订阅”中取消订阅</li><li>• 我们将于 ${sh.nextChargeDate}向您收取第一笔费用</li><li class="pm-strip-highlight">${sh.removedText}</li><li>• 在续订日期前最多 2 天内可能会暂扣一笔预授权款项</li></ul></div>${payAndCta}`;
+  }
+  if (sh.mode === "megacart") {
+    const trRows = sh.trialRows.map(r => `<div class="pm-n-sub-row"><span>${r[0]}</span><span>${r[1]}</span></div>`).join("");
+    return `${topBar}${prodHeader}<div class="pm-sec-head">即将扣款 (Upcoming charges)</div><div class="pm-tl"><div class="pm-node"><div class="pm-dot filled"></div><div><div class="pm-n-date">今天 (Today)</div><div class="pm-n-sub">${trRows}<div style="margin-top:3px;font-weight:600;">${sh.moreLabel}</div></div></div><div class="pm-n-price">${sh.todayPrice}<span class="pm-n-tax">+ tax</span></div></div><div class="pm-node"><div class="pm-dot"></div><div><div class="pm-n-date">开始日期：${sh.nextDate}</div></div><div class="pm-n-price">${sh.nextPrice}<span class="pm-n-tax">+ tax</span></div></div></div>${payAndCta}`;
+  }
+  const nodesHtml = sh.nodes.map(nd => {
+    const subs = (nd.subs || []).map(s => s[1] ? `<div class="pm-n-sub-row"><span>${s[0]}</span><span>${s[1]}</span></div>` : `<div>${s[0]}</div>`).join("");
+    return `<div class="pm-node"><div class="pm-dot ${nd.filled ? 'filled' : ''}"></div><div><div class="pm-n-date">${nd.date}</div><div class="pm-n-sub">${subs}</div></div><div class="pm-n-price">${nd.price}<span class="pm-n-tax">${nd.tax || ""}</span></div></div>`;
+  }).join("");
+  return `${topBar}${prodHeader}<div class="pm-sec-head">即将扣款</div><div class="pm-tl">${nodesHtml}</div>${payAndCta}`;
+}
+
+function applySvcNode(boxId, badgeId, varsId, obj) {
+  const box = document.getElementById(boxId);
+  box.className = "svc-node " + (obj.st || "st-ok");
+  document.getElementById(badgeId).textContent = obj.badge || "OK";
+  document.getElementById(varsId).textContent = obj.vars || "";
+}
+
+function renderStage() {
+  const bug = BUG_SHOWCASE[curBugIdx];
+  const frame = bug.frames[curFrameIdx];
+  const af = frame.aftermath || null;
+  const activeBranch = (af && af.branches) ? (af.branches[curBranchIdx] || af.branches[0]) : null;
+
+  // 1) 中栏 Google One 背景与弹窗/盘后分支
+  const bgCard = document.getElementById("g1BgCard");
+  const isUltraGlow = activeBranch ? activeBranch.ultra : frame.g1Bg.ultra;
+  bgCard.className = "g1-bg-card" + (isUltraGlow ? " ultra-glow" : "");
+  document.getElementById("g1BgPlan").textContent = activeBranch ? activeBranch.g1Plan : frame.g1Bg.plan;
+  document.getElementById("g1BgDesc").textContent = activeBranch ? activeBranch.g1Desc : frame.g1Bg.desc;
+
+  const scrim = document.getElementById("scrimOverlay");
+  const modal = document.getElementById("playModal");
+  const aftBox = document.getElementById("aftermathContainer");
+
+  modal.className = "play-modal " + sheetTheme;
+  if (frame.sheet) {
+    aftBox.innerHTML = "";
+    modal.innerHTML = renderPlaySheetHtml(frame.sheet);
+    scrim.classList.remove("hidden");
+  } else {
+    scrim.classList.add("hidden");
+    const branchTabsHtml = (af.branches) ? `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;">
+        ${af.branches.map((br, bi) => `
+          <button onclick="setBranch(${bi})" style="border:1px solid ${bi === curBranchIdx ? '#60a5fa' : '#334155'};background:${bi === curBranchIdx ? '#1e3a5f' : '#181f2e'};color:#fff;font-size:11.5px;font-weight:600;padding:6px 10px;border-radius:8px;cursor:pointer;">
+            ${br.tab}
+          </button>
+        `).join("")}
+      </div>
+    ` : "";
+    const lTitle = activeBranch ? activeBranch.leftTitle : af.leftTitle;
+    const lHtml = activeBranch ? activeBranch.leftHtml : af.leftHtml;
+    const rTitle = activeBranch ? activeBranch.rightTitle : af.rightTitle;
+    const rHtml = activeBranch ? activeBranch.rightHtml : af.rightHtml;
+    aftBox.innerHTML = `
+      <div class="mail-banner ${af.mailOk ? 'ok-mail' : ''}">
+        <div style="font-weight:700;margin-bottom:3px;">${af.mailTitle}</div>
+        <div style="color:#e2e8f0;">${af.mailBody}</div>
+      </div>
+      ${branchTabsHtml}
+      <div class="dual-state-cards">
+        <div class="ds-card"><h4>${lTitle}</h4><div>${lHtml}</div></div>
+        <div class="ds-card"><h4>${rTitle}</h4><div>${rHtml}</div></div>
+      </div>
+    `;
+  }
+
+  // 2) 右栏导航与摘要
+  document.getElementById("stepCounterTxt").textContent = `${bug.num} · 第 ${curFrameIdx + 1} / ${bug.frames.length} 步`;
+  document.getElementById("stepDotsBox").innerHTML = bug.frames.map((_, idx) =>
+    `<div class="s-dot ${idx === curFrameIdx ? 'on' : ''}" onclick="goToFrame(${idx})"></div>`
+  ).join("");
+  document.getElementById("btnPrev").disabled = (curFrameIdx === 0);
+  const nextBtn = document.getElementById("btnNext");
+  if (curFrameIdx < bug.frames.length - 1) {
+    nextBtn.disabled = false;
+    nextBtn.textContent = `▶ 下一步 (${curFrameIdx + 2}/${bug.frames.length})`;
+  } else {
+    nextBtn.disabled = true;
+    nextBtn.textContent = "✓ 本漏洞已播完";
+  }
+  document.getElementById("frameHeadline").textContent = frame.headline;
+  document.getElementById("txtAction").textContent = frame.action;
+  document.getElementById("txtWhyAndNow").textContent = frame.whyNow;
+
+  // 3) 【核心】渲染推测后台代码运行状态与内存变量（跟随多结局分支实时切换！）
+  const bk = (activeBranch && activeBranch.backend) ? activeBranch.backend : frame.backend;
+  applySvcNode("svcPlayBox", "svcPlayBadge", "svcPlayVars", bk.play);
+  applySvcNode("svcG1Box", "svcG1Badge", "svcG1Vars", bk.g1);
+  applySvcNode("svcAuditBox", "svcAuditBadge", "svcAuditVars", bk.audit);
+  document.getElementById("backendCodeBox").textContent = bk.code;
+  document.getElementById("backendVerdictBox").innerHTML = bk.verdict;
+}
+
+renderPlaylist();
+renderStage();
+</script>
+
+<div id="upgradeModal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(5,8,15,0.78);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:16px;" onclick="if(event.target===this)closeUpgradeModal()">
+  <div style="background:#131822;border:1px solid #334155;border-radius:14px;max-width:620px;width:100%;padding:22px 24px;color:#eef2f9;box-shadow:0 24px 60px rgba(0,0,0,0.55);">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;">
+      <div style="font-size:16px;font-weight:800;color:#93c5fd;">💬 杂七杂八交流地</div>
+      <button onclick="closeUpgradeModal()" style="background:transparent;border:1px solid #334155;color:#94a3b8;border-radius:8px;padding:4px 10px;cursor:pointer;font-size:12px;">✕ 关闭</button>
+    </div>
+    <div style="font-size:13px;line-height:1.68;color:#cbd5e1;">
+      <p style="margin-bottom:10px;">当前为 <strong style="color:#fff;">Lite 离线原理研究沙盒</strong>（纯离线教学复盘，不含真机/模拟器实操探测引擎）。升级完整版 <strong style="color:#60a5fa;">v4.4 中英双语工具箱</strong> 后可解锁：</p>
+      <ul style="margin:0 0 12px 18px;display:flex;flex-direction:column;gap:4px;">
+        <li>310+ 深度隐藏特价与长周期 $0 试用探测词库 + 四类渠道防退单识别</li>
+        <li>在期单 mode=5 残值折算升 Ultra 20TB/30TB、Plan A 经典 3 步与自由拼单</li>
+        <li>MuMu 多开独立指纹净室管理 + 7 步新手环境一键体检与自动修复</li>
+      </ul>
+      <div style="background:#0b0e14;border:1px solid #242f44;border-radius:10px;padding:12px 14px;margin-bottom:14px;">
+        <div style="font-weight:700;color:#fde68a;margin-bottom:6px;">📦 3 步免费自助领取并激活完整版（全程机器人自动发放）：</div>
+        <div>1️⃣ 点击下方「官方交流群」按钮并完成入群验证；</div>
+        <div>2️⃣ 打开「官方自助机器人」（<code id="upBotHandle" style="color:#93c5fd;"></code>），发送 <code style="color:#86efac;">/exam</code> 完成 3 题核验，再发送 <code style="color:#86efac;">/pack</code> 自动下载最新完整版压缩包；</div>
+        <div>3️⃣ 解压完整版，运行 <code style="color:#86efac;">Start_Toolbox.bat</code>，按提示向机器人发送 <code style="color:#86efac;">/bind 绑定码</code> 即可解锁使用！</div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+        <a id="upBotBtn" href="#" target="_blank" rel="noopener noreferrer" style="flex:1;min-width:200px;text-align:center;text-decoration:none;background:linear-gradient(135deg,#2563eb,#4f46e5);color:#fff;font-weight:700;padding:10px 14px;border-radius:9px;font-size:13px;">🤖 打开官方自助机器人 (/pack)</a>
+        <a id="upGrpBtn" href="#" target="_blank" rel="noopener noreferrer" style="flex:1;min-width:180px;text-align:center;text-decoration:none;background:#1e293b;border:1px solid #475569;color:#e2e8f0;font-weight:700;padding:10px 14px;border-radius:9px;font-size:13px;">✈️ 打开官方交流群</a>
+      </div>
+      <div id="upRawLinks" style="font-size:11.5px;color:#94a3b8;word-break:break-all;"></div>
+    </div>
+  </div>
+</div>
+<script>
+(function() {
+  const _uB64 = "aHR0cHM6Ly90Lm1lLytzc0dWWkdlR1RRUmlORFkx";
+  const _bB64 = "aHR0cHM6Ly90Lm1lL2dzbGFiX2dyYWQ4ODY2X2JvdA==";
+  const _hB64 = "QGdzbGFiX2dyYWQ4ODY2X2JvdA==";
+  function _dec(s) { try { return atob(s); } catch (e) { return ""; } }
+  window.openUpgradeModal = function() {
+    const u = _dec(_uB64), b = _dec(_bB64), h = _dec(_hB64);
+    document.getElementById("upBotHandle").textContent = h;
+    document.getElementById("upBotBtn").href = b;
+    document.getElementById("upGrpBtn").href = u;
+    document.getElementById("upRawLinks").textContent = "Bot: " + b + "  |  Group: " + u;
+    document.getElementById("upgradeModal").style.display = "flex";
+  };
+  window.closeUpgradeModal = function() {
+    document.getElementById("upgradeModal").style.display = "none";
+  };
+})();
+</script>
+
+</body>
+</html>
